@@ -3,6 +3,8 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"math/big"
 	"reflect"
 	"strings"
 	"testing"
@@ -94,6 +96,10 @@ func decodeRawJSON(s string) (any, bool) {
 	if err := decoder.Decode(&parsed); err != nil {
 		return nil, false
 	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, false
+	}
 	return parsed, true
 }
 
@@ -170,10 +176,10 @@ func rawNumberEqual(a, b any) (bool, bool) {
 	if aIsInt && bIsInt {
 		return aInt == bInt, true
 	}
-	aFloat, aIsFloat := asFloat64(a)
-	bFloat, bIsFloat := asFloat64(b)
-	if (aIsInt || aIsFloat) && (bIsInt || bIsFloat) {
-		return aFloat == bFloat, true
+	aRat, aIsNum := asRat(a)
+	bRat, bIsNum := asRat(b)
+	if aIsNum && bIsNum {
+		return aRat.Cmp(bRat) == 0, true
 	}
 	return false, false
 }
@@ -194,23 +200,25 @@ func asInt64(v any) (int64, bool) {
 	}
 }
 
-func asFloat64(v any) (float64, bool) {
+func asRat(v any) (*big.Rat, bool) {
 	switch n := v.(type) {
 	case json.Number:
-		f, err := n.Float64()
-		return f, err == nil
-	case float32:
-		return float64(n), true
-	case float64:
-		return n, true
+		r, ok := new(big.Rat).SetString(string(n))
+		return r, ok
 	case int:
-		return float64(n), true
+		return big.NewRat(int64(n), 1), true
 	case int32:
-		return float64(n), true
+		return big.NewRat(int64(n), 1), true
 	case int64:
-		return float64(n), true
+		return big.NewRat(n, 1), true
+	case float32:
+		r := new(big.Rat).SetFloat64(float64(n))
+		return r, r != nil
+	case float64:
+		r := new(big.Rat).SetFloat64(n)
+		return r, r != nil
 	default:
-		return 0, false
+		return nil, false
 	}
 }
 
@@ -222,9 +230,7 @@ func verifyRawJSONField(t *testing.T, rowIdx int, key string, expected any, rawM
 		return
 	}
 	actual, ok := rawMap[key]
-	if !ok {
-		return
-	}
+	require.Truef(t, ok, "Row %d: missing nested JSON field %q in %s %q column", rowIdx, key, destination, rawDataColumn)
 	require.Truef(t, rawFieldEqual(expected, actual),
 		"Row %d: nested JSON mismatch on %q in %s %q column: got %#v, expected %#v",
 		rowIdx, key, destination, rawDataColumn, actual, expected)

@@ -187,6 +187,30 @@ func TestRawFieldEqual(t *testing.T) {
 			actual:   int64(123),
 			want:     false,
 		},
+		{
+			name:     "valid json followed by corrupted trailing content",
+			expected: `{"a":1}`,
+			actual:   `{"a":1}CORRUPTED`,
+			want:     false,
+		},
+		{
+			name:     "valid json followed by trailing whitespace",
+			expected: `{"a":1}`,
+			actual:   "{\"a\":1}  \n\t",
+			want:     true,
+		},
+		{
+			name:     "large integer and rounded decimal are not equal",
+			expected: `{"n":9007199254740993}`,
+			actual:   `{"n":9007199254740992.0}`,
+			want:     false,
+		},
+		{
+			name:     "integer and equivalent decimal are equal",
+			expected: `{"n":1}`,
+			actual:   `{"n":1.0}`,
+			want:     true,
+		},
 	}
 
 	for _, tc := range tests {
@@ -196,4 +220,23 @@ func TestRawFieldEqual(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestVerifyRawJSONField(t *testing.T) {
+	t.Run("non-nested expected value returns early even when key is missing", func(t *testing.T) {
+		verifyRawJSONField(t, 0, "name", "alice", map[string]any{}, "Iceberg")
+	})
+
+	t.Run("nested expected value fails when key is missing", func(t *testing.T) {
+		mockT := &testing.T{}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			verifyRawJSONField(mockT, 0, "col_jsonb_nested", map[string]any{"a": int64(1)}, map[string]any{}, "Iceberg")
+		}()
+		<-done
+		if !mockT.Failed() {
+			t.Fatal("expected verifyRawJSONField to fail when nested JSON field is missing")
+		}
+	})
 }
